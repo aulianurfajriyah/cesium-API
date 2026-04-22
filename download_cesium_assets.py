@@ -77,9 +77,31 @@ def enable_download(asset_id, asset_name):
         return False
 
 
+def get_existing_archive(asset_id):
+    """Checks if an archive already exists for the given asset."""
+    url = f"{BASE_URL}/assets/{asset_id}/archives"
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=REQUEST_TIMEOUT)
+        if response.status_code == 200:
+            items = response.json().get('items', [])
+            if items:
+                # Return the most recent archive (usually just one)
+                return items[0].get('id')
+    except Exception as e:
+        print(f"  Warning: Could not check for existing archives: {e}")
+    return None
+
+
 def create_archive(asset_id):
-    """Initiates the creation of an archive (ZIP) for a specific asset."""
-    print(f"  Creating archive...")
+    """Initiates the creation of an archive (ZIP) for a specific asset, or reuses an existing one."""
+    
+    # First, check if an archive already exists to avoid 400 error
+    existing_id = get_existing_archive(asset_id)
+    if existing_id:
+        print(f"  Found existing archive (ID: {existing_id}). Reusing it.")
+        return existing_id
+
+    print(f"  Creating new archive...")
     url = f"{BASE_URL}/assets/{asset_id}/archives"
     response = requests.post(url, headers=JSON_HEADERS, json={"format": "ZIP"}, timeout=REQUEST_TIMEOUT)
 
@@ -87,12 +109,17 @@ def create_archive(asset_id):
         archive_id = response.json().get('id')
         print(f"  Archive queued (ID: {archive_id})")
         return archive_id
-    else:
-        print(f"  ✗ Failed to create archive.")
-        print(f"    Status: {response.status_code}")
-        print(f"    Response: {response.text}")
-        print(f"    Hint: Make sure your token has 'archives:write' scope.")
-        return None
+    elif response.status_code == 400 and "already exists" in response.text:
+        # Fallback in case of race condition
+        existing_id = get_existing_archive(asset_id)
+        if existing_id:
+            return existing_id
+    
+    print(f"  ✗ Failed to create archive.")
+    print(f"    Status: {response.status_code}")
+    print(f"    Response: {response.text}")
+    print(f"    Hint: Make sure your token has 'archives:write' scope.")
+    return None
 
 
 def wait_for_archive(archive_id, asset_name):
